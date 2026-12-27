@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="squircle-clip">
+      <rect x="24" y="24" width="976" height="976" rx="220" />
+    </clipPath>
+
+    <linearGradient id="cyan-iris" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="55%" stop-color="#00f5ff" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+
+    <linearGradient id="amber-core" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+
+    <filter id="subtle-shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000000" flood-opacity="0.14" />
+    </filter>
+  </defs>
+
+  <!-- Luxury White Squircle Container -->
+  <rect x="24" y="24" width="976" height="976" rx="220" fill="#ffffff" stroke="#e2e8f0" stroke-width="6" />
+
+  <g clip-path="url(#squircle-clip)">
+    <g transform="translate(512, 512)" filter="url(#subtle-shadow)">
+
+      <!-- Architectural Hexagonal Firewall Gateway -->
+      <polygon
+        points="0,-396 343,-198 343,198 0,396 -343,198 -343,-198"
+        fill="none"
+        stroke="#0f172a"
+        stroke-width="38"
+        stroke-linejoin="round"
+      />
+      <polygon
+        points="0,-352 305,-176 305,176 0,352 -305,176 -305,-176"
+        fill="none"
+        stroke="#0284c7"
+        stroke-width="4"
+        opacity="0.45"
+        stroke-dasharray="16,12"
+      />
+
+      <!-- Sentinel Lynx Mascot (scaled cleanly inside the gateway) -->
+      <g transform="translate(0, 12) scale(0.86)">
+        <!-- Watertight Solid Base Silhouette -->
+        <path
+          d="M -178,-308 L -144,-228 L -108,-178 L -58,-204 L 0,-210 L 58,-204 L 108,-178 L 144,-228 L 178,-308 L 196,-212 L 210,-122 L 252,-54 L 270,24 L 222,114 L 182,162 L 200,230 L 116,288 L 0,322 L -116,288 L -200,230 L -182,162 L -222,114 L -270,24 L -252,-54 L -210,-122 L -196,-212 Z"
+          fill="#0b0f19"
+        />
+
+        <!-- Left & Right Ear Tufts (iconic Lynx silhouette, crisp angular symmetry) -->
+        <polygon points="-178,-308 -144,-228 -196,-212" fill="#0f172a" />
+        <polygon points="-144,-228 -108,-178 -192,-120 -196,-212" fill="#334155" />
+        <polygon points="-144,-210 -116,-172 -164,-126 -174,-176" fill="#1e293b" />
+
+        <polygon points="178,-308 144,-228 196,-212" fill="#0f172a" />
+        <polygon points="144,-228 108,-178 192,-120 196,-212" fill="#1e293b" />
+        <polygon points="144,-210 116,-172 164,-126 174,-176" fill="#0f172a" />
+
+        <!-- Forehead / Crown Facets -->
+        <polygon points="0,-210 -58,-204 -108,-178 -56,-102 0,-118" fill="#334155" />
+        <polygon points="0,-210 58,-204 108,-178 56,-102 0,-118" fill="#1e293b" />
+        <polygon points="0,-210 -56,-102 0,-60 56,-102" fill="#475569" />
+
+        <!-- Sharp Angled Brow Ridges -->
+        <polygon points="-108,-178 -192,-120 -210,-122 -154,-66 -56,-102" fill="#1e293b" />
+        <polygon points="108,-178 192,-120 210,-122 154,-66 56,-102" fill="#0f172a" />
+
+        <!-- Wide Lateral Cheek Ruffs -->
+        <polygon points="-210,-122 -252,-54 -176,-12 -154,-66" fill="#334155" />
+        <polygon points="-252,-54 -270,24 -184,34 -176,-12" fill="#475569" />
+        <polygon points="-270,24 -222,114 -146,74 -184,34" fill="#1e293b" />
+        <polygon points="-222,114 -146,74 -112,138 -182,162" fill="#0f172a" />
+
+        <polygon points="210,-122 252,-54 176,-12 154,-66" fill="#1e293b" />
+        <polygon points="252,-54 270,24 184,34 176,-12" fill="#334155" />
+        <polygon points="270,24 222,114 146,74 184,34" fill="#0f172a" />
+        <polygon points="222,114 146,74 112,138 182,162" fill="#0b0f19" />
+
+        <!-- Dark Eye Sockets (Fierce Alert Gaze: outer corner HIGHER than inner corner) -->
+        <polygon points="-154,-66 -56,-102 -42,-34 -112,-14 -176,-12" fill="#0b0f19" />
+        <polygon points="154,-66 56,-102 42,-34 112,-14 176,-12" fill="#0b0f19" />
+
+        <!-- Almond Predator Eyes: angled sharply UP toward the outer ears -->
+        <polygon points="-146,-62 -104,-58 -58,-34 -102,-24" fill="url(#cyan-iris)" />
+        <polygon points="-104,-58 -94,-53 -92,-28 -102,-26" fill="#0b0f19" />
+        <polygon points="-118,-53 -109,-52 -111,-44 -119,-45" fill="#ffffff" opacity="0.92" />
+
+        <polygon points="146,-62 104,-58 58,-34 102,-24" fill="url(#cyan-iris)" />
+        <polygon points="104,-58 94,-53 92,-28 102,-26" fill="#0b0f19" />
+        <polygon points="88,-53 79,-52 81,-44 89,-45" fill="#ffffff" opacity="0.92" />
+
+        <!-- Nose Bridge -->
+        <polygon points="0,-118 -56,-102 -42,-34 0,18" fill="#475569" />
+        <polygon points="0,-118 56,-102 42,-34 0,18" fill="#334155" />
+
+        <!-- Integrated Cheek Facets -->
+        <polygon points="-176,-12 -112,-14 -92,42 -146,74 -184,34" fill="#334155" />
+        <polygon points="-146,74 -92,42 -66,102 -112,138" fill="#475569" />
+        <polygon points="-112,-14 -42,-34 -38,24 -92,42" fill="#1e293b" />
+
+        <polygon points="176,-12 112,-14 92,42 146,74 184,34" fill="#1e293b" />
+        <polygon points="146,74 92,42 66,102 112,138" fill="#334155" />
+        <polygon points="112,-14 42,-34 38,24 92,42" fill="#0f172a" />
+
+        <!-- Lateral Muzzle Pads (refined silver-slate, clean horizontal contour) -->
+        <polygon points="-38,24 -92,42 -66,102 -18,86 0,68" fill="#94a3b8" />
+        <polygon points="38,24 92,42 66,102 18,86 0,68" fill="#64748b" />
+        <polygon points="-66,102 -18,86 0,116 -46,126" fill="#475569" />
+        <polygon points="66,102 18,86 0,116 46,126" fill="#334155" />
+
+        <!-- Crisp Feline Nose Triangle -->
+        <polygon points="-28,18 28,18 0,58" fill="#0b0f19" />
+        <polygon points="-18,22 18,22 0,34" fill="#334155" opacity="0.65" />
+
+        <!-- Chin & Jaw -->
+        <polygon points="-46,126 0,116 46,126 0,168" fill="#1e293b" />
+        <polygon points="-112,138 -46,126 0,168 -48,198" fill="#0f172a" />
+        <polygon points="112,138 46,126 0,168 48,198" fill="#0b0f19" />
+
+        <!-- Armored Collar (clean symmetric slate plates) -->
+        <polygon points="-182,162 -112,138 -48,198 -94,258 -200,230" fill="#1e293b" />
+        <polygon points="182,162 112,138 48,198 94,258 200,230" fill="#1e293b" />
+        <polygon points="-116,288 -94,258 -48,198 0,240 0,322" fill="#334155" />
+        <polygon points="116,288 94,258 48,198 0,240 0,322" fill="#0f172a" />
+
+        <!-- Amber Elicitation Node on Brow -->
+        <polygon points="0,-166 15,-144 0,-122 -15,-144" fill="url(#amber-core)" />
+
+        <!-- Minimal Hex Pin Emblem on Collar -->
+        <polygon points="0,204 28,220 28,252 0,268 -28,252 -28,220" fill="#0b0f19" stroke="#38bdf8" stroke-width="5" stroke-linejoin="round" />
+        <polygon points="0,224 11,236 0,248 -11,236" fill="#00f5ff" />
+      </g>
+    </g>
+  </g>
+</svg>
