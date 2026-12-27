@@ -244,7 +244,11 @@ export default function TopologyHomePage() {
         {notice ? (
           <div
             role="status"
-            className="mt-3 flex items-center gap-2 rounded-md border border-[#10B981]/40 bg-[#10B981]/10 px-3 py-2 text-xs text-[#6EE7B7]"
+            className={`mt-3 flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
+              activeRun?.status === "awaiting_approval"
+                ? "border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#FCD34D]"
+                : "border-[#10B981]/40 bg-[#10B981]/10 text-[#6EE7B7]"
+            }`}
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>{notice}</span>

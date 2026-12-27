@@ -6,8 +6,8 @@ import { Shield, Network, Fingerprint, ScrollText } from "lucide-react";
 
 const NAV_ITEMS = [
   { href: "/", label: "Topology", icon: Network },
-  { href: "/registry", label: "Registry & Scanner", icon: Fingerprint },
-  { href: "/audit", label: "Audit & Policy", icon: ScrollText },
+  { href: "/registry", label: "Registry", icon: Fingerprint },
+  { href: "/audit", label: "Audit", icon: ScrollText },
 ];
 
 export function NavBar() {
@@ -28,7 +28,7 @@ export function NavBar() {
 
         <nav
           aria-label="Primary navigation"
-          className="flex items-center gap-1 overflow-x-auto pb-0.5 sm:pb-0"
+          className="flex flex-wrap items-center gap-1"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -37,7 +37,7 @@ export function NavBar() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`control-nowrap inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`control-nowrap inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs sm:px-3 sm:text-sm font-medium transition-colors ${
                   active
                     ? "bg-[#1A2431] text-[#F1F5F9] border border-[#33455C]"
                     : "text-[#93A5B8] border border-transparent hover:bg-[#111923] hover:text-[#F1F5F9]"
