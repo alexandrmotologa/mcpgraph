@@ -218,14 +218,20 @@ export default function RegistryPage() {
                   return (
                     <tr
                       key={pin.id}
-                      onClick={() => setSelectedPinId(pin.id)}
-                      className={`cursor-pointer transition-colors ${
+                      className={`transition-colors ${
                         selected ? "bg-[#1A2431]" : "hover:bg-[#141E2B]"
                       }`}
                     >
                       <td className="px-4 py-2.5">
-                        <div className="font-mono font-medium text-[#F1F5F9]">{pin.tool_name}</div>
-                        <div className="font-mono text-[10px] text-[#93A5B8]">{pin.server_id}</div>
+                        <button
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setSelectedPinId(pin.id)}
+                          className="w-full text-left font-mono font-medium text-[#F1F5F9] hover:text-[#7DD3FC] transition-colors"
+                        >
+                          <div>{pin.tool_name}</div>
+                          <div className="font-mono text-[10px] font-normal text-[#93A5B8]">{pin.server_id}</div>
+                        </button>
                       </td>
                       <td className="px-3 py-2.5">
                         <span className="control-nowrap font-mono text-[10px] text-[#CBD5E1]">
@@ -289,7 +295,7 @@ export default function RegistryPage() {
                     className={`control-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
                       selectedPin.rug_pull_simulated
                         ? "bg-[#10B981] text-[#090E14] hover:bg-[#34D399]"
-                        : "bg-[#F43F5E] text-[#F8FAFC] hover:bg-[#FB7185]"
+                        : "bg-[#BE123C] text-[#F8FAFC] hover:bg-[#E11D48]"
                     }`}
                   >
                     {selectedPin.rug_pull_simulated

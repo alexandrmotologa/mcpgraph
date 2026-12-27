@@ -5,6 +5,7 @@
 </p>
 
 <p align="center">
+  <a href="https://mcpgraph.vercel.app"><img src="https://img.shields.io/badge/Live_Demo-Vercel-38BDF8?style=flat-square&logo=vercel&logoColor=white" alt="Live Demo" /></a>
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/LangGraph-StateGraph-10B981?style=flat-square" alt="LangGraph" />
   <img src="https://img.shields.io/badge/FastAPI-SSE-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />

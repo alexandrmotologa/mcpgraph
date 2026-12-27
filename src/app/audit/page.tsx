@@ -163,6 +163,7 @@ export default function AuditPage() {
                   }`}
                 >
                   {enabled ? "ON" : "OFF"}
+                  <span className="sr-only"> {item.title}</span>
                 </button>
               </div>
             );
