@@ -1,6 +1,12 @@
 "use client";
 
 import type { PinDiff } from "@/lib/types";
+import { visualizeInvisibleUnicode } from "@/lib/format";
+
+function formatDiffValue(value: unknown): string {
+  const raw = typeof value === "string" ? value : JSON.stringify(value);
+  return visualizeInvisibleUnicode(raw ?? "");
+}
 
 export function PinDiffView({ diff }: { diff: PinDiff }) {
   if (!diff || diff.changed_count === 0) {
@@ -36,10 +42,10 @@ export function PinDiffView({ diff }: { diff: PinDiff }) {
         >
           <div className="font-semibold">~ Modified: {item.path}</div>
           <div className="mt-1 text-[#FDA4AF] break-all">
-            before: {typeof item.before === "string" ? item.before : JSON.stringify(item.before)}
+            before: {formatDiffValue(item.before)}
           </div>
           <div className="mt-0.5 text-[#6EE7B7] break-all">
-            after: {typeof item.after === "string" ? item.after : JSON.stringify(item.after)}
+            after: {formatDiffValue(item.after)}
           </div>
         </div>
       ))}

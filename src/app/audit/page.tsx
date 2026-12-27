@@ -42,9 +42,15 @@ export default function AuditPage() {
   const [serverFilter, setServerFilter] = useState("");
   const [decisionFilter, setDecisionFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const loadData = useCallback(async () => {
     try {
@@ -52,7 +58,7 @@ export default function AuditPage() {
         mcpApi.audit({
           server_id: serverFilter || undefined,
           decision: decisionFilter || undefined,
-          search: search.trim() || undefined,
+          search: debouncedSearch || undefined,
         }),
         mcpApi.policies(),
       ]);
@@ -61,7 +67,13 @@ export default function AuditPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load audit ledger.");
     }
-  }, [serverFilter, decisionFilter, search]);
+  }, [serverFilter, decisionFilter, debouncedSearch]);
+
+  const exportQuery = new URLSearchParams();
+  if (decisionFilter) exportQuery.set("decision", decisionFilter);
+  if (serverFilter) exportQuery.set("server_id", serverFilter);
+  if (debouncedSearch) exportQuery.set("search", debouncedSearch);
+  const exportSuffix = exportQuery.toString() ? `&${exportQuery.toString()}` : "";
 
   useEffect(() => {
     void loadData();
@@ -98,14 +110,14 @@ export default function AuditPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href={`/api/audit/export?format=csv${decisionFilter ? `&decision=${encodeURIComponent(decisionFilter)}` : ""}${serverFilter ? `&server_id=${encodeURIComponent(serverFilter)}` : ""}`}
+            href={`/api/audit/export?format=csv${exportSuffix}`}
             className="control-nowrap inline-flex items-center gap-1.5 rounded-md border border-[#33455C] bg-[#111923] px-3 py-1.5 text-xs font-medium text-[#F1F5F9] hover:border-[#38BDF8] transition-colors"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export CSV</span>
           </a>
           <a
-            href={`/api/audit/export?format=json${decisionFilter ? `&decision=${encodeURIComponent(decisionFilter)}` : ""}${serverFilter ? `&server_id=${encodeURIComponent(serverFilter)}` : ""}`}
+            href={`/api/audit/export?format=json${exportSuffix}`}
             className="control-nowrap inline-flex items-center gap-1.5 rounded-md border border-[#33455C] bg-[#111923] px-3 py-1.5 text-xs font-medium text-[#F1F5F9] hover:border-[#38BDF8] transition-colors"
           >
             <Download className="h-3.5 w-3.5" />

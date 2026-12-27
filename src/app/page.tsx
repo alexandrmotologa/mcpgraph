@@ -322,7 +322,7 @@ export default function TopologyHomePage() {
                     ? `Filtered to ${selectedServer}`
                     : activeRun
                       ? activeRun.result_summary || `Run ${activeRun.run_id}`
-                      : "Server-Sent Events trace of every policy decision."}
+                      : "SSE trace replay of every firewall policy decision."}
                 </p>
               </div>
               {activeRun ? (

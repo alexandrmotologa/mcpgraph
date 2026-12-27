@@ -54,6 +54,7 @@ export interface ToolPin {
   current_hash: string;
   risk_score: number;
   findings: PoisonFinding[];
+  unicode_codepoints?: string[];
   pin_diff: PinDiff;
   status: PinStatus;
   rug_pull_simulated: boolean;

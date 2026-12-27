@@ -16,23 +16,27 @@ _METADATA_NET = ipaddress.ip_network("169.254.0.0/16")
 
 
 def _is_disallowed_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        mapped_deny = _is_disallowed_ip(ip_obj.ipv4_mapped)
+        if mapped_deny:
+            return f"IPv4-mapped IPv6 ({ip_obj.ipv4_mapped}): {mapped_deny}"
+    if isinstance(ip_obj, ipaddress.IPv4Address):
+        if ip_obj in _METADATA_NET:
+            return "cloud metadata / link-local address range blocked"
+        if ip_obj in _CGNAT_NET:
+            return "CGNAT address range blocked"
     if ip_obj.is_loopback:
         return "loopback address blocked"
-    if ip_obj.is_private:
-        return "private RFC1918/ULA address blocked"
     if ip_obj.is_link_local:
         return "link-local address blocked"
     if ip_obj.is_multicast:
         return "multicast address blocked"
-    if ip_obj.is_reserved:
-        return "reserved address blocked"
     if ip_obj.is_unspecified:
         return "unspecified address blocked"
-    if isinstance(ip_obj, ipaddress.IPv4Address):
-        if ip_obj in _CGNAT_NET:
-            return "CGNAT address range blocked"
-        if ip_obj in _METADATA_NET:
-            return "cloud metadata address range blocked"
+    if ip_obj.is_reserved:
+        return "reserved address blocked"
+    if ip_obj.is_private:
+        return "private RFC1918/ULA address blocked"
     return None
 
 
@@ -49,12 +53,12 @@ def validate_external_mcp_url(raw_url: str) -> dict[str, Any]:
     host = (parsed.hostname or "").strip().lower()
     if not host:
         reasons.append("URL must include a valid hostname.")
-    if host in ("localhost", "localhost.localdomain", "metadata.google.internal"):
+    elif host in ("localhost", "localhost.localdomain", "metadata.google.internal"):
         reasons.append(f"Hostname '{host}' is blocked by SSRF policy.")
 
     resolved_ips: list[str] = []
-    if host and not reasons:
-        # Check literal IP first without DNS lookup.
+    if host and host not in ("localhost", "localhost.localdomain", "metadata.google.internal"):
+        # Always evaluate literal IP or DNS targets so all violations surface together.
         try:
             literal_ip = ipaddress.ip_address(host)
             resolved_ips.append(str(literal_ip))

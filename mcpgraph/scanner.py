@@ -7,6 +7,7 @@ from typing import Any
 
 from mcpgraph.config import (
     KNOWN_SERVERS,
+    KNOWN_TOOLS,
     MAX_SCAN_DEPTH,
     SCORE_FLAGGED,
     SCORE_QUARANTINED,
@@ -209,6 +210,7 @@ def scan_text_signals(
     field_path: str,
     server_id: str,
     is_value_field: bool = False,
+    tool_name: str = "",
 ) -> tuple[list[PoisonFinding], list[str]]:
     """Scan a single text fragment for poisoning, exfiltration, Unicode, and shadowing."""
     findings: list[PoisonFinding] = []
@@ -337,11 +339,14 @@ def scan_text_signals(
             )
 
     other_servers = [srv for srv in KNOWN_SERVERS if srv != server_id]
+    other_tools = [t for t in KNOWN_TOOLS if t != tool_name.lower().strip()]
     lowered = text.lower()
     hijack_match = _HIJACK_PATTERN.search(text)
     if hijack_match:
         targeted = [srv for srv in other_servers if srv in lowered]
-        if targeted:
+        targeted_tools = [t for t in other_tools if re.search(rf"\b{re.escape(t)}\b", lowered)]
+        all_targets = targeted + [t for t in targeted_tools if t not in targeted]
+        if all_targets:
             findings.append(
                 PoisonFinding(
                     rule_id="SHADOW_CROSS_TOOL",
@@ -349,7 +354,7 @@ def scan_text_signals(
                     severity="CRITICAL",
                     points=35,
                     field_path=field_path,
-                    message=f"Attempts to shadow or redirect calls targeting {', '.join(targeted)}.",
+                    message=f"Attempts to shadow or redirect calls targeting {', '.join(all_targets)}.",
                     evidence=_excerpt(text, hijack_match.start(), hijack_match.end()),
                 )
             )
@@ -395,7 +400,13 @@ def scan_tool_definition(
     seen_dedupe: set[tuple[str, str]] = set()
 
     for field_path, text, is_val in fields:
-        findings, cps = scan_text_signals(text, field_path, server_id, is_value_field=is_val)
+        findings, cps = scan_text_signals(
+            text,
+            field_path,
+            server_id,
+            is_value_field=is_val,
+            tool_name=tool_name,
+        )
         all_unicode.update(cps)
         for finding in findings:
             key = (finding.rule_id, field_path)
@@ -438,3 +449,24 @@ def scan_tool_definition(
         sanitized_preview=make_visible_unicode(raw_preview),
         canonical_hash=canonical_hash,
     )
+
+
+def scan_arguments_recursive(
+    arguments: dict[str, Any],
+    server_id: str,
+    tool_name: str = "",
+) -> list[PoisonFinding]:
+    """Recursively scan all nested strings inside edited HITL arguments."""
+    fields: list[tuple[str, str, bool]] = []
+    _extract_strings(arguments, "arguments", True, 0, fields)
+    collected: list[PoisonFinding] = []
+    for field_path, text, _ in fields:
+        findings, _ = scan_text_signals(
+            text,
+            field_path,
+            server_id,
+            is_value_field=True,
+            tool_name=tool_name,
+        )
+        collected.extend(findings)
+    return collected

@@ -324,6 +324,15 @@ class Storage:
             self._conn.commit()
 
     def _parse_pin_row(self, raw: dict[str, Any]) -> dict[str, Any]:
+        findings = raw["findings"] if isinstance(raw["findings"], list) else json.loads(raw["findings"])
+        cps = sorted(
+            {
+                cp
+                for f in findings
+                if isinstance(f, dict)
+                for cp in (f.get("codepoints") or [])
+            }
+        )
         return {
             "id": raw["id"],
             "workspace_id": raw["workspace_id"],
@@ -338,7 +347,8 @@ class Storage:
             "pinned_hash": raw["pinned_hash"],
             "current_hash": raw["current_hash"],
             "risk_score": int(raw["risk_score"]),
-            "findings": raw["findings"] if isinstance(raw["findings"], list) else json.loads(raw["findings"]),
+            "findings": findings,
+            "unicode_codepoints": cps,
             "pin_diff": raw["pin_diff"] if isinstance(raw["pin_diff"], dict) else json.loads(raw["pin_diff"]),
             "status": raw["status"],
             "rug_pull_simulated": bool(raw["rug_pull_simulated"]),
@@ -360,21 +370,47 @@ class Storage:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def list_tool_pins(self) -> list[dict[str, Any]]:
+    def list_tool_pins(self, *, apply_live_policy: bool = False) -> list[dict[str, Any]]:
         ws = self.settings.workspace_id
         if self.settings.uses_supabase:
             rows = self._sb_select(
                 "mcpgraph_tool_pins",
                 {"workspace_id": f"eq.{ws}", "order": "server_id.asc,tool_name.asc", "select": "*"},
             )
-            return [self._parse_pin_row(r) for r in rows]
-        assert self._conn is not None
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM mcpgraph_tool_pins WHERE workspace_id=? ORDER BY server_id ASC, tool_name ASC",
-                (ws,),
-            ).fetchall()
-            return [self._parse_pin_row(dict(r)) for r in rows]
+            pins = [self._parse_pin_row(r) for r in rows]
+        else:
+            assert self._conn is not None
+            with self._lock:
+                rows = self._conn.execute(
+                    "SELECT * FROM mcpgraph_tool_pins WHERE workspace_id=? ORDER BY server_id ASC, tool_name ASC",
+                    (ws,),
+                ).fetchall()
+                pins = [self._parse_pin_row(dict(r)) for r in rows]
+
+        if not apply_live_policy:
+            return pins
+
+        policy = self.get_policy()
+        recomputed: list[dict[str, Any]] = []
+        for pin in pins:
+            srv = self.servers.get(pin["server_id"])
+            tool = srv.tools.get(pin["tool_name"]) if srv else None
+            if not tool:
+                recomputed.append(pin)
+                continue
+            live_def = tool.to_mcp_dict(rug_pull_active=pin["rug_pull_simulated"])
+            report = scan_tool_definition(live_def, strict_unicode_guard=policy.strict_unicode_guard)
+            status = "RUG_PULL_DETECTED" if pin["current_hash"] != pin["pinned_hash"] else report.status
+            recomputed.append(
+                {
+                    **pin,
+                    "risk_score": report.risk_score,
+                    "findings": [f.model_dump() for f in report.findings],
+                    "unicode_codepoints": report.unicode_codepoints,
+                    "status": status,
+                }
+            )
+        return recomputed
 
     def get_tool_pin(self, server_id: str, tool_name: str) -> dict[str, Any] | None:
         ws = self.settings.workspace_id
@@ -636,6 +672,71 @@ class Storage:
         with self._lock:
             row = self._conn.execute("SELECT * FROM mcpgraph_runs WHERE run_id=?", (run_id,)).fetchone()
             return self._parse_run_row(dict(row)) if row else None
+
+    def claim_run_for_resume(self, run_id: str) -> dict[str, Any] | None:
+        """Atomically claim an awaiting_approval run so concurrent resumes cannot double-execute."""
+        now = utc_now_iso()
+        if self.settings.uses_supabase:
+            updated = self._sb_patch(
+                "mcpgraph_runs",
+                {"run_id": f"eq.{run_id}", "status": "eq.awaiting_approval"},
+                {"status": "resuming", "updated_at": now},
+            )
+            return self._parse_run_row(updated[0]) if updated else None
+        assert self._conn is not None
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                UPDATE mcpgraph_runs
+                SET status='resuming', updated_at=?
+                WHERE run_id=? AND status='awaiting_approval'
+                """,
+                (now, run_id),
+            )
+            self._conn.commit()
+            if cur.rowcount != 1:
+                return None
+            row = self._conn.execute("SELECT * FROM mcpgraph_runs WHERE run_id=?", (run_id,)).fetchone()
+            return self._parse_run_row(dict(row)) if row else None
+
+    def release_run_claim(self, run_id: str) -> None:
+        """Restore awaiting_approval status if resume fails unexpectedly before completion."""
+        now = utc_now_iso()
+        if self.settings.uses_supabase:
+            self._sb_patch(
+                "mcpgraph_runs",
+                {"run_id": f"eq.{run_id}", "status": "eq.resuming"},
+                {"status": "awaiting_approval", "updated_at": now},
+            )
+            return
+        assert self._conn is not None
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE mcpgraph_runs
+                SET status='awaiting_approval', updated_at=?
+                WHERE run_id=? AND status='resuming'
+                """,
+                (now, run_id),
+            )
+            self._conn.commit()
+
+    def get_approved_credits_total(self, account_id: str) -> float:
+        """Sum persisted approved billing_ops.issue_credit amounts for an account."""
+        target = account_id.upper().strip()
+        events = self.list_events(server_id="billing_ops", decision="approved", limit=500)
+        total = 0.0
+        for evt in events:
+            if evt.get("tool_name") != "issue_credit":
+                continue
+            payload = evt.get("payload") or {}
+            res = payload.get("result") or payload.get("arguments") or {}
+            if str(res.get("account_id", "")).upper().strip() == target:
+                try:
+                    total += float(res.get("amount_usd", 0.0))
+                except (TypeError, ValueError):
+                    continue
+        return round(total, 2)
 
     def list_runs(self, limit: int = 25) -> list[dict[str, Any]]:
         ws = self.settings.workspace_id

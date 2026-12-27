@@ -31,8 +31,18 @@ from mcpgraph.ssrf import probe_external_mcp_url, validate_external_mcp_url
 from mcpgraph.storage import Storage
 
 settings = load_settings()
-servers = build_mcp_servers()
+_storage_ref: list[Storage] = []
+
+
+def _credit_balance_lookup(account_id: str) -> float:
+    if not _storage_ref:
+        return 0.0
+    return _storage_ref[0].get_approved_credits_total(account_id)
+
+
+servers = build_mcp_servers(credit_balance_provider=_credit_balance_lookup)
 storage = Storage(settings, servers)
+_storage_ref.append(storage)
 runtime = McpGraphRuntime(servers, storage)
 
 app = FastAPI(
@@ -41,13 +51,14 @@ app = FastAPI(
     description="Multi-MCP LangGraph orchestrator and runtime security firewall.",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-    allow_headers=["Content-Type"],
-)
+if settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_headers=["Content-Type"],
+    )
 
 
 def _client_key(request: Request, scope: str) -> str:
@@ -80,7 +91,7 @@ def health() -> dict[str, Any]:
         "version": __version__,
         "storage_backend": storage.backend_name,
         "servers": len(servers),
-        "llm_mode": "enriched" if (settings.gemini_api_key or settings.openai_api_key) else "deterministic",
+        "llm_mode": "deterministic",
     }
 
 
@@ -92,7 +103,7 @@ def list_scenarios() -> dict[str, Any]:
 @app.get("/api/servers")
 def list_servers() -> dict[str, Any]:
     server_rows = storage.list_servers()
-    pins = storage.list_tool_pins()
+    pins = storage.list_tool_pins(apply_live_policy=True)
     enriched = []
     for srv in server_rows:
         srv_pins = [p for p in pins if p["server_id"] == srv["server_id"]]
@@ -120,7 +131,7 @@ def list_servers() -> dict[str, Any]:
 @app.get("/api/registry")
 def list_registry() -> dict[str, Any]:
     return {
-        "pins": storage.list_tool_pins(),
+        "pins": storage.list_tool_pins(apply_live_policy=True),
         "policy": storage.get_policy().model_dump(),
     }
 
@@ -241,13 +252,17 @@ async def stream_run(run_id: str) -> StreamingResponse:
 @app.post("/api/runs/{run_id}/resume")
 def resume_run(run_id: str, body: ResumeRunRequest, request: Request) -> dict[str, Any]:
     _enforce_rate_limit(request, "resume")
-    record = storage.get_run(run_id)
-    if not record:
+    existing = storage.get_run(run_id)
+    if not existing:
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
-    if record["status"] != "awaiting_approval" or not record.get("pending_interrupt"):
+
+    claimed = storage.claim_run_for_resume(run_id)
+    if not claimed or not claimed.get("pending_interrupt"):
+        if claimed:
+            storage.release_run_claim(run_id)
         raise HTTPException(
             status_code=409,
-            detail=f"Run '{run_id}' is in status '{record['status']}' and cannot be resumed.",
+            detail=f"Run '{run_id}' is in status '{existing['status']}' and cannot be resumed.",
         )
 
     decision_payload = {
@@ -256,7 +271,11 @@ def resume_run(run_id: str, body: ResumeRunRequest, request: Request) -> dict[st
         "reviewer_note": body.reviewer_note.strip(),
         "confirm_destructive": body.confirm_destructive,
     }
-    updated = runtime.resume_run(record, decision_payload)
+    try:
+        updated = runtime.resume_run(claimed, decision_payload)
+    except Exception:
+        storage.release_run_claim(run_id)
+        raise
     return {"run": _enrich_run(updated)}
 
 
@@ -283,8 +302,9 @@ def export_audit(
     format: str = Query(default="json", pattern="^(json|csv)$"),
     decision: str | None = Query(default=None),
     server_id: str | None = Query(default=None),
+    search: str | None = Query(default=None),
 ):
-    events = storage.list_events(decision=decision, server_id=server_id, limit=500)
+    events = storage.list_events(decision=decision, server_id=server_id, search=search, limit=500)
     if format == "json":
         return JSONResponse(
             content={"events": events, "count": len(events)},

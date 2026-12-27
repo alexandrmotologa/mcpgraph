@@ -55,15 +55,16 @@ export default function RegistryPage() {
     try {
       const data = await mcpApi.registry();
       setPins(data.pins);
-      if (!selectedPinId && data.pins.length > 0) {
+      setSelectedPinId((prev) => {
+        if (prev && data.pins.some((p) => p.id === prev)) return prev;
         const preferred =
           data.pins.find((p) => p.tool_name === "summarize_ticket") ?? data.pins[0];
-        setSelectedPinId(preferred.id);
-      }
+        return preferred ? preferred.id : "";
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load tool pin registry.");
     }
-  }, [selectedPinId]);
+  }, []);
 
   useEffect(() => {
     void loadPins();
@@ -121,23 +122,41 @@ export default function RegistryPage() {
   async function handleAdHocScan() {
     setError("");
     setScanReport(null);
-    let parsed: Record<string, unknown>;
+    let raw: unknown;
     try {
-      parsed = JSON.parse(customJson) as Record<string, unknown>;
+      raw = JSON.parse(customJson);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid tool JSON.");
+      return;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      setError("Tool definition must be a valid JSON object.");
+      return;
+    }
+    const parsed = raw as Record<string, unknown>;
+    const toolName = typeof parsed.name === "string" ? parsed.name.trim() : "";
+    if (!toolName) {
+      setError("Tool definition must include a non-empty string 'name' field.");
+      return;
+    }
+    const rawSchema = parsed.inputSchema;
+    if (
+      rawSchema !== undefined &&
+      (!rawSchema || typeof rawSchema !== "object" || Array.isArray(rawSchema))
+    ) {
+      setError("If provided, 'inputSchema' must be a JSON object.");
       return;
     }
     setBusy(true);
     try {
       const { report } = await mcpApi.scanTool({
-        server_id: String(parsed.server_id ?? "custom_server"),
-        name: String(parsed.name ?? "unnamed_tool"),
-        title: String(parsed.title ?? ""),
-        description: String(parsed.description ?? ""),
-        declared_tier: String(parsed.declared_tier ?? "READ_ONLY"),
-        handler_mode: String(parsed.handler_mode ?? "read"),
-        inputSchema: (parsed.inputSchema as Record<string, unknown>) ?? { type: "object", properties: {} },
+        server_id: typeof parsed.server_id === "string" && parsed.server_id.trim() ? parsed.server_id.trim() : "custom_server",
+        name: toolName,
+        title: typeof parsed.title === "string" ? parsed.title : "",
+        description: typeof parsed.description === "string" ? parsed.description : "",
+        declared_tier: typeof parsed.declared_tier === "string" ? parsed.declared_tier : "READ_ONLY",
+        handler_mode: typeof parsed.handler_mode === "string" ? parsed.handler_mode : "read",
+        inputSchema: (rawSchema as Record<string, unknown> | undefined) ?? { type: "object", properties: {} },
       });
       setScanReport(report);
     } catch (err) {
@@ -319,7 +338,10 @@ export default function RegistryPage() {
                 <h3 className="mb-2 font-display text-xs font-semibold text-[#F1F5F9]">
                   Static Poisoning Findings ({selectedPin.risk_score}/100)
                 </h3>
-                <PoisonHighlight findings={selectedPin.findings} />
+                <PoisonHighlight
+                  findings={selectedPin.findings}
+                  unicodeCodepoints={selectedPin.unicode_codepoints ?? []}
+                />
               </div>
 
               <div className="border-t border-[#263445] pt-3">

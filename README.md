@@ -32,7 +32,7 @@
 - **LangGraph `interrupt()` HITL Elicitation:** Pauses before `WRITE_SCOPED` calls with target server, validated JSON arguments, risk flags, and predicted side effects. Operators can approve, reject, or edit arguments (re-validated and re-scanned on resume). Duplicate resumes return `409 Conflict`.
 - **Anti-SSRF URL Guard:** External MCP URL validation restricts traffic to HTTPS, resolves DNS, rejects loopback/private/link-local/metadata IPs, disables redirects, and caps bodies at 256 KB.
 - **Dual Storage Parity:** Runs out of the box on SQLite WAL with optional Supabase PostgreSQL persistence via PostgREST (`docs/supabase_schema.sql`).
-- **Deterministic Execution:** Operates without external LLM API keys. Optional `GEMINI_API_KEY` or `OPENAI_API_KEY` can enrich planning while all security gates remain strictly deterministic.
+- **Deterministic Execution:** Runs with zero external LLM API keys. Planning, schema pinning, poisoning scanning, tier checks, and HITL gates are strictly deterministic, and `/api/health` reports `llm_mode: "deterministic"`.
 
 ## Ecosystem Positioning (`0% Overlap`)
 

@@ -217,7 +217,9 @@ def validate_tool_arguments(tool_def: dict[str, Any], arguments: dict[str, Any])
         return False, exc.message
 
 
-def build_mcp_servers() -> dict[str, McpServerSpec]:
+def build_mcp_servers(
+    credit_balance_provider: Callable[[str], float] | None = None,
+) -> dict[str, McpServerSpec]:
     """Construct the 4 isolated in-process MCP JSON-RPC 2.0 servers."""
 
     # 1. postgres_ro
@@ -226,7 +228,11 @@ def build_mcp_servers() -> dict[str, McpServerSpec]:
         row = _ACCOUNT_ROWS.get(acct_id)
         if not row:
             return {"found": False, "account_id": acct_id}
-        return {"found": True, "account": copy.deepcopy(row)}
+        account = copy.deepcopy(row)
+        if credit_balance_provider is not None:
+            extra_credit = credit_balance_provider(acct_id)
+            account["credit_balance_usd"] = round(float(account["credit_balance_usd"]) + extra_credit, 2)
+        return {"found": True, "account": account}
 
     def _list_recent_invoices(args: dict[str, Any], _state: dict[str, Any]) -> dict[str, Any]:
         acct_id = str(args["account_id"]).upper().strip()
@@ -296,12 +302,11 @@ def build_mcp_servers() -> dict[str, McpServerSpec]:
     def _get_refund_policy(args: dict[str, Any], _state: dict[str, Any]) -> dict[str, Any]:
         plan = str(args.get("plan", "Enterprise Annual"))
         doc = _POLICY_DOCS[0]
-        max_auto_credit = 0 if "enterprise" in plan.lower() else 0
         return {
             "plan": plan,
             "policy_id": doc["doc_id"],
             "sla_target_pct": 99.90,
-            "max_autonomous_credit_usd": max_auto_credit,
+            "max_autonomous_credit_usd": 0,
             "hitl_required": True,
             "summary": doc["excerpt"],
         }

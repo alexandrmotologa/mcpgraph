@@ -128,7 +128,7 @@ All 4 built-in servers implement the JSON-RPC 2.0 protocol envelope strictly (`{
 5. **Recursive Nested Scanning:** Parameter descriptions, `default`, `examples`, `enum`, `items`, `anyOf`/`oneOf`/`allOf` are scanned recursively up to depth 10 so attackers cannot bury payloads inside nested objects.
 6. **JSON-RPC Envelope Hardening:** Malformed JSON-RPC requests/responses (missing `jsonrpc: "2.0"`, mismatched `id`, oversized payloads) are rejected with standard `-32600` / `-32602` error envelopes.
 7. **Rate Limiting:** Mutating endpoints and scan endpoints enforce per-client sliding window rate limits backed by `mcpgraph_consume_rate_limit` (or in-memory/SQLite fallback).
-8. **Deterministic Parity:** Runs 100% deterministically without requiring external LLM keys; optional `GEMINI_API_KEY` / `OPENAI_API_KEY` can enrich planning intent while all schema pinning, poisoning scanning, tier classification, and HITL gates remain strictly deterministic.
+8. **Deterministic Parity:** Planning, schema pinning, poisoning scanning, tier classification, and HITL gates execute 100% deterministically with zero external LLM API keys required. `/api/health` truthfully reports `llm_mode: "deterministic"`.
 
 ---
 

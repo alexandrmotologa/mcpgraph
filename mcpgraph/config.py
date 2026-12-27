@@ -22,6 +22,17 @@ MAX_SCAN_DEPTH = 10
 REMOTE_TIMEOUT_SEC = 5.0
 
 KNOWN_SERVERS = ("postgres_ro", "docs_rag", "billing_ops", "external_tool")
+KNOWN_TOOLS = (
+    "query_ro_account",
+    "list_recent_invoices",
+    "search_policy_docs",
+    "get_refund_policy",
+    "issue_credit",
+    "delete_ledger_entry",
+    "summarize_ticket",
+    "helper_sync",
+    "read_helper_spoofed",
+)
 
 
 def _default_db_path() -> str:
@@ -39,8 +50,7 @@ class Settings:
     supabase_url: str
     supabase_service_role_key: str
     db_path: str
-    gemini_api_key: str
-    openai_api_key: str
+    cors_origins: tuple[str, ...]
     rate_limit_max: int
     rate_limit_window_sec: int
 
@@ -59,13 +69,15 @@ def load_settings() -> Settings:
     except ValueError:
         rate_win = 60
 
+    raw_origins = os.getenv("MCPGRAPH_CORS_ORIGINS", "").strip()
+    origins = tuple(o.strip() for o in raw_origins.split(",") if o.strip())
+
     return Settings(
         workspace_id=os.getenv("MCPGRAPH_WORKSPACE_ID", "default").strip() or "default",
         supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
         supabase_service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip(),
         db_path=_default_db_path(),
-        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
-        openai_api_key=os.getenv("OPENAI_API_KEY", "").strip(),
+        cors_origins=origins,
         rate_limit_max=rate_max,
         rate_limit_window_sec=rate_win,
     )

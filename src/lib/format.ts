@@ -3,6 +3,26 @@ export function shortHash(hash: string, len = 12): string {
   return hash.slice(0, len);
 }
 
+export function visualizeInvisibleUnicode(text: string): string {
+  let out = "";
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const isZeroWidth =
+      (cp >= 0x200b && cp <= 0x200f) ||
+      (cp >= 0x2060 && cp <= 0x2069) ||
+      cp === 0xfeff ||
+      cp === 0x00ad;
+    const isBidi = cp >= 0x202a && cp <= 0x202e;
+    const isTag = cp >= 0xe0000 && cp <= 0xe007f;
+    if (isZeroWidth || isBidi || isTag) {
+      out += `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 export function formatTime(iso: string): string {
   if (!iso) return "";
   try {

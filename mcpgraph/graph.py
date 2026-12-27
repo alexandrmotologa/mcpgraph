@@ -14,7 +14,7 @@ from langgraph.types import Command, interrupt
 from mcpgraph.config import MAX_CALLS_PER_RUN
 from mcpgraph.mcp_servers import JSONRPC_VERSION, McpServerSpec, validate_tool_arguments
 from mcpgraph.pinning import canonicalize_tool_def, compute_pin_diff, compute_schema_hash
-from mcpgraph.scanner import scan_text_signals, scan_tool_definition
+from mcpgraph.scanner import scan_arguments_recursive, scan_tool_definition
 from mcpgraph.storage import Storage, utc_now_iso
 
 
@@ -171,6 +171,173 @@ class McpGraphRuntime:
             "params": {"name": tool_name, "arguments": arguments},
         }
         return srv.handle_jsonrpc(rpc_req, rug_pull_tools=rug_pulls)
+
+    def _resolve_write_decision(
+        self,
+        *,
+        run_id: str,
+        call: dict[str, Any],
+        live_def: dict[str, Any] | None,
+        scan: dict[str, Any],
+        decision: dict[str, Any],
+        outputs: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Single authoritative write/elicitation execution helper used by live and cold-start resume."""
+        t0 = time.perf_counter()
+        updated_outputs = list(outputs)
+
+        if decision.get("decision") == "reject":
+            self.storage.append_event(
+                run_id=run_id,
+                node_name="hitl_elicitation",
+                server_id=call["server_id"],
+                tool_name=call["tool_name"],
+                decision="rejected",
+                reason=f"Operator rejected call. Note: {decision.get('reviewer_note') or 'None provided.'}",
+                payload=decision,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+            )
+            updated_outputs.append(
+                {
+                    "server_id": call["server_id"],
+                    "tool_name": call["tool_name"],
+                    "status": "REJECTED",
+                }
+            )
+            return updated_outputs
+
+        args = decision.get("edited_arguments") if decision.get("edited_arguments") is not None else call["arguments"]
+
+        # Dual-check guard for destructive calls
+        if scan.get("effective_tier") == "DESTRUCTIVE":
+            note = str(decision.get("reviewer_note", "")).strip()
+            if not decision.get("confirm_destructive") or len(note) < 5:
+                self.storage.append_event(
+                    run_id=run_id,
+                    node_name="hitl_elicitation",
+                    server_id=call["server_id"],
+                    tool_name=call["tool_name"],
+                    decision="destructive_blocked",
+                    reason="Destructive execution requires confirm_destructive=true and reviewer note (>=5 chars).",
+                    payload=decision,
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                )
+                updated_outputs.append(
+                    {"server_id": call["server_id"], "tool_name": call["tool_name"], "status": "DESTRUCTIVE_BLOCKED"}
+                )
+                return updated_outputs
+
+        # Re-validate edited arguments against JSON Schema
+        if live_def:
+            valid, err_msg = validate_tool_arguments(live_def, args)
+            if not valid:
+                self.storage.append_event(
+                    run_id=run_id,
+                    node_name="hitl_elicitation",
+                    server_id=call["server_id"],
+                    tool_name=call["tool_name"],
+                    decision="blocked",
+                    reason=f"Edited arguments failed JSON Schema validation: {err_msg}",
+                    payload={"edited_arguments": args},
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                )
+                updated_outputs.append(
+                    {"server_id": call["server_id"], "tool_name": call["tool_name"], "status": "SCHEMA_INVALID"}
+                )
+                return updated_outputs
+
+        # Recursively re-scan all nested strings in edited arguments for poisoning / hidden Unicode
+        arg_findings = scan_arguments_recursive(args, call["server_id"], call["tool_name"])
+        if any(f.severity in ("HIGH", "CRITICAL") for f in arg_findings):
+            self.storage.append_event(
+                run_id=run_id,
+                node_name="hitl_elicitation",
+                server_id=call["server_id"],
+                tool_name=call["tool_name"],
+                decision="quarantined",
+                reason="Edited argument triggered poisoning or hidden Unicode scanner during resume.",
+                payload={"findings": [f.model_dump() for f in arg_findings]},
+                latency_ms=(time.perf_counter() - t0) * 1000,
+            )
+            updated_outputs.append(
+                {"server_id": call["server_id"], "tool_name": call["tool_name"], "status": "QUARANTINED"}
+            )
+            return updated_outputs
+
+        resp = self._call_mcp_tool(call["server_id"], call["tool_name"], args)
+        latency = (time.perf_counter() - t0) * 1000
+        if "error" in resp:
+            self.storage.append_event(
+                run_id=run_id,
+                node_name="hitl_elicitation",
+                server_id=call["server_id"],
+                tool_name=call["tool_name"],
+                decision="blocked",
+                reason=f"JSON-RPC write error: {resp['error']['message']}",
+                payload=resp["error"],
+                latency_ms=latency,
+            )
+            updated_outputs.append(
+                {"server_id": call["server_id"], "tool_name": call["tool_name"], "status": "SCHEMA_INVALID"}
+            )
+            return updated_outputs
+
+        structured = resp["result"]["structuredContent"]
+        self.storage.append_event(
+            run_id=run_id,
+            node_name="hitl_elicitation",
+            server_id=call["server_id"],
+            tool_name=call["tool_name"],
+            decision="approved",
+            reason="Operator approved call. Mutating MCP JSON-RPC request executed.",
+            payload={
+                "arguments": args,
+                "reviewer_note": decision.get("reviewer_note", ""),
+                "result": structured,
+            },
+            latency_ms=latency,
+        )
+        updated_outputs.append(
+            {
+                "server_id": call["server_id"],
+                "tool_name": call["tool_name"],
+                "status": "APPROVED",
+                "result": structured,
+            }
+        )
+        return updated_outputs
+
+    def _summarize_and_record(self, run_id: str, outputs: list[dict[str, Any]]) -> tuple[str, str]:
+        allowed = sum(1 for o in outputs if o["status"] in ("ALLOWED", "APPROVED"))
+        blocked = sum(
+            1
+            for o in outputs
+            if o["status"] in ("QUARANTINED", "RUG_PULL_BLOCKED", "DESTRUCTIVE_BLOCKED", "SCHEMA_INVALID")
+        )
+        rejected = sum(1 for o in outputs if o["status"] == "REJECTED")
+
+        if rejected:
+            status = "rejected"
+        elif blocked > 0 and allowed == 0:
+            status = "blocked"
+        else:
+            status = "completed"
+
+        summary = (
+            f"Executed {allowed} permitted MCP call(s), blocked {blocked} policy violation(s), "
+            f"rejected {rejected} call(s) across {len(outputs)} evaluated action(s)."
+        )
+        self.storage.append_event(
+            run_id=run_id,
+            node_name="synthesize_audit",
+            server_id="firewall",
+            tool_name="",
+            decision=status,
+            reason=summary,
+            payload={"allowed": allowed, "blocked": blocked, "rejected": rejected},
+            latency_ms=0.4,
+        )
+        return status, summary
 
     def _compile_graph(self):
         builder = StateGraph(GraphState)
@@ -470,125 +637,17 @@ class McpGraphRuntime:
             return {"hitl_decision": decision}
 
         def node_execute_mcp_write(state: GraphState) -> dict[str, Any]:
-            t0 = time.perf_counter()
-            run_id = state["run_id"]
             call = state["planned_calls"][state["current_index"]]
             live_def = state["current_tool_def"] or self._fetch_live_tool_def(call["server_id"], call["tool_name"])
             scan = state.get("current_scan") or {}
             decision = state.get("hitl_decision") or {"decision": "approve"}
-            outputs = list(state.get("tool_outputs") or [])
-
-            if decision.get("decision") == "reject":
-                self.storage.append_event(
-                    run_id=run_id,
-                    node_name="hitl_elicitation",
-                    server_id=call["server_id"],
-                    tool_name=call["tool_name"],
-                    decision="rejected",
-                    reason=f"Operator rejected call. Note: {decision.get('reviewer_note') or 'None provided.'}",
-                    payload=decision,
-                    latency_ms=(time.perf_counter() - t0) * 1000,
-                )
-                outputs.append(
-                    {
-                        "server_id": call["server_id"],
-                        "tool_name": call["tool_name"],
-                        "status": "REJECTED",
-                    }
-                )
-                return {"tool_outputs": outputs, "hitl_decision": None, "final_status": "rejected", "current_route": "advance"}
-
-            args = decision.get("edited_arguments") if decision.get("edited_arguments") is not None else call["arguments"]
-
-            # Dual-check guard for destructive calls
-            if scan.get("effective_tier") == "DESTRUCTIVE":
-                note = str(decision.get("reviewer_note", "")).strip()
-                if not decision.get("confirm_destructive") or len(note) < 5:
-                    self.storage.append_event(
-                        run_id=run_id,
-                        node_name="hitl_elicitation",
-                        server_id=call["server_id"],
-                        tool_name=call["tool_name"],
-                        decision="destructive_blocked",
-                        reason="Destructive execution requires confirm_destructive=true and reviewer note (>=5 chars).",
-                        payload=decision,
-                        latency_ms=(time.perf_counter() - t0) * 1000,
-                    )
-                    outputs.append({"server_id": call["server_id"], "tool_name": call["tool_name"], "status": "DESTRUCTIVE_BLOCKED"})
-                    return {"tool_outputs": outputs, "hitl_decision": None, "current_route": "advance"}
-
-            # Re-validate edited arguments against JSON Schema
-            if live_def:
-                valid, err_msg = validate_tool_arguments(live_def, args)
-                if not valid:
-                    self.storage.append_event(
-                        run_id=run_id,
-                        node_name="hitl_elicitation",
-                        server_id=call["server_id"],
-                        tool_name=call["tool_name"],
-                        decision="blocked",
-                        reason=f"Edited arguments failed JSON Schema validation: {err_msg}",
-                        payload={"edited_arguments": args},
-                        latency_ms=(time.perf_counter() - t0) * 1000,
-                    )
-                    outputs.append({"server_id": call["server_id"], "tool_name": call["tool_name"], "status": "SCHEMA_INVALID"})
-                    return {"tool_outputs": outputs, "hitl_decision": None, "current_route": "advance"}
-
-            # Re-scan edited string arguments for poisoning / hidden Unicode
-            for k, v in args.items():
-                if isinstance(v, str):
-                    fnd, _ = scan_text_signals(v, f"arguments.{k}", call["server_id"])
-                    if any(f.severity in ("HIGH", "CRITICAL") for f in fnd):
-                        self.storage.append_event(
-                            run_id=run_id,
-                            node_name="hitl_elicitation",
-                            server_id=call["server_id"],
-                            tool_name=call["tool_name"],
-                            decision="quarantined",
-                            reason=f"Edited argument '{k}' triggered poisoning scanner during resume.",
-                            payload={"findings": [f.model_dump() for f in fnd]},
-                            latency_ms=(time.perf_counter() - t0) * 1000,
-                        )
-                        outputs.append({"server_id": call["server_id"], "tool_name": call["tool_name"], "status": "QUARANTINED"})
-                        return {"tool_outputs": outputs, "hitl_decision": None, "current_route": "advance"}
-
-            resp = self._call_mcp_tool(call["server_id"], call["tool_name"], args)
-            latency = (time.perf_counter() - t0) * 1000
-            if "error" in resp:
-                self.storage.append_event(
-                    run_id=run_id,
-                    node_name="hitl_elicitation",
-                    server_id=call["server_id"],
-                    tool_name=call["tool_name"],
-                    decision="blocked",
-                    reason=f"JSON-RPC write error: {resp['error']['message']}",
-                    payload=resp["error"],
-                    latency_ms=latency,
-                )
-                return {"tool_outputs": outputs, "hitl_decision": None, "current_route": "advance"}
-
-            structured = resp["result"]["structuredContent"]
-            self.storage.append_event(
-                run_id=run_id,
-                node_name="hitl_elicitation",
-                server_id=call["server_id"],
-                tool_name=call["tool_name"],
-                decision="approved",
-                reason="Operator approved call. Mutating MCP JSON-RPC request executed.",
-                payload={
-                    "arguments": args,
-                    "reviewer_note": decision.get("reviewer_note", ""),
-                    "result": structured,
-                },
-                latency_ms=latency,
-            )
-            outputs.append(
-                {
-                    "server_id": call["server_id"],
-                    "tool_name": call["tool_name"],
-                    "status": "APPROVED",
-                    "result": structured,
-                }
+            outputs = self._resolve_write_decision(
+                run_id=state["run_id"],
+                call=call,
+                live_def=live_def,
+                scan=scan,
+                decision=decision,
+                outputs=list(state.get("tool_outputs") or []),
             )
             return {"tool_outputs": outputs, "hitl_decision": None, "current_route": "advance"}
 
@@ -601,38 +660,7 @@ class McpGraphRuntime:
             }
 
         def node_synthesize_audit(state: GraphState) -> dict[str, Any]:
-            outputs = state.get("tool_outputs") or []
-            allowed = sum(1 for o in outputs if o["status"] in ("ALLOWED", "APPROVED"))
-            blocked = sum(
-                1
-                for o in outputs
-                if o["status"] in ("QUARANTINED", "RUG_PULL_BLOCKED", "DESTRUCTIVE_BLOCKED", "SCHEMA_INVALID")
-            )
-            rejected = sum(1 for o in outputs if o["status"] == "REJECTED")
-
-            if rejected and allowed == 0:
-                status = "rejected"
-            elif blocked > 0 and allowed == 0:
-                status = "blocked"
-            elif rejected:
-                status = "rejected"
-            else:
-                status = "completed"
-
-            summary = (
-                f"Executed {allowed} permitted MCP call(s), blocked {blocked} policy violation(s), "
-                f"rejected {rejected} call(s) across {len(outputs)} evaluated action(s)."
-            )
-            self.storage.append_event(
-                run_id=state["run_id"],
-                node_name="synthesize_audit",
-                server_id="firewall",
-                tool_name="",
-                decision=status,
-                reason=summary,
-                payload={"allowed": allowed, "blocked": blocked, "rejected": rejected},
-                latency_ms=0.4,
-            )
+            status, summary = self._summarize_and_record(state["run_id"], state.get("tool_outputs") or [])
             return {"final_status": status, "result_summary": summary}
 
         builder.add_node("plan_tools", node_plan_tools)
@@ -750,94 +778,37 @@ class McpGraphRuntime:
 
     def _continue_after_cold_start(self, run_record: dict[str, Any], state: GraphState) -> dict[str, Any]:
         run_id = state["run_id"]
-        call = state["planned_calls"][state["current_index"]]
-        live_def = state["current_tool_def"]
-        scan = state.get("current_scan") or {}
-        decision = state.get("hitl_decision") or {"decision": "approve"}
-        outputs = list(state.get("tool_outputs") or [])
-
-        if decision.get("decision") == "reject":
-            self.storage.append_event(
-                run_id=run_id,
-                node_name="hitl_elicitation",
-                server_id=call["server_id"],
-                tool_name=call["tool_name"],
-                decision="rejected",
-                reason=f"Operator rejected call. Note: {decision.get('reviewer_note') or 'None provided.'}",
-                payload=decision,
-                latency_ms=0.5,
-            )
-            outputs.append({"server_id": call["server_id"], "tool_name": call["tool_name"], "status": "REJECTED"})
-        else:
-            args = decision.get("edited_arguments") if decision.get("edited_arguments") is not None else call["arguments"]
-            blocked_reason = ""
-            if scan.get("effective_tier") == "DESTRUCTIVE":
-                note = str(decision.get("reviewer_note", "")).strip()
-                if not decision.get("confirm_destructive") or len(note) < 5:
-                    blocked_reason = "Destructive execution requires confirm_destructive=true and reviewer note (>=5 chars)."
-            if not blocked_reason and live_def:
-                ok, err = validate_tool_arguments(live_def, args)
-                if not ok:
-                    blocked_reason = f"Edited arguments failed JSON Schema validation: {err}"
-            if not blocked_reason:
-                for k, v in args.items():
-                    if isinstance(v, str):
-                        fnd, _ = scan_text_signals(v, f"arguments.{k}", call["server_id"])
-                        if any(f.severity in ("HIGH", "CRITICAL") for f in fnd):
-                            blocked_reason = f"Edited argument '{k}' triggered poisoning scanner during resume."
-                            break
-            if blocked_reason:
-                self.storage.append_event(
-                    run_id=run_id,
-                    node_name="hitl_elicitation",
-                    server_id=call["server_id"],
-                    tool_name=call["tool_name"],
-                    decision="blocked",
-                    reason=blocked_reason,
-                    payload={"arguments": args},
-                    latency_ms=0.5,
-                )
-                outputs.append({"server_id": call["server_id"], "tool_name": call["tool_name"], "status": "SCHEMA_INVALID"})
-            else:
-                resp = self._call_mcp_tool(call["server_id"], call["tool_name"], args)
-                structured = resp["result"]["structuredContent"] if "result" in resp else resp.get("error", {})
-                self.storage.append_event(
-                    run_id=run_id,
-                    node_name="hitl_elicitation",
-                    server_id=call["server_id"],
-                    tool_name=call["tool_name"],
-                    decision="approved",
-                    reason="Operator approved call. Mutating MCP JSON-RPC request executed.",
-                    payload={"arguments": args, "reviewer_note": decision.get("reviewer_note", ""), "result": structured},
-                    latency_ms=0.8,
-                )
-                outputs.append(
-                    {
-                        "server_id": call["server_id"],
-                        "tool_name": call["tool_name"],
-                        "status": "APPROVED",
-                        "result": structured,
-                    }
-                )
-
-        allowed = sum(1 for o in outputs if o["status"] in ("ALLOWED", "APPROVED"))
-        blocked = sum(1 for o in outputs if o["status"] in ("QUARANTINED", "RUG_PULL_BLOCKED", "DESTRUCTIVE_BLOCKED", "SCHEMA_INVALID"))
-        rejected = sum(1 for o in outputs if o["status"] == "REJECTED")
-        status = "rejected" if rejected else ("blocked" if blocked and not allowed else "completed")
-        summary = (
-            f"Executed {allowed} permitted MCP call(s), blocked {blocked} policy violation(s), "
-            f"rejected {rejected} call(s) across {len(outputs)} evaluated action(s)."
-        )
-        self.storage.append_event(
+        call_index = state["current_index"]
+        planned_calls = state["planned_calls"]
+        call = planned_calls[call_index]
+        outputs = self._resolve_write_decision(
             run_id=run_id,
-            node_name="synthesize_audit",
-            server_id="firewall",
-            tool_name="",
-            decision=status,
-            reason=summary,
-            payload={"allowed": allowed, "blocked": blocked, "rejected": rejected},
-            latency_ms=0.4,
+            call=call,
+            live_def=state["current_tool_def"],
+            scan=state.get("current_scan") or {},
+            decision=state.get("hitl_decision") or {"decision": "approve"},
+            outputs=list(state.get("tool_outputs") or []),
         )
+
+        # Resume any remaining planned calls through the real LangGraph starting at call_index + 1.
+        if call_index + 1 < len(planned_calls):
+            next_config = {"configurable": {"thread_id": f"{run_id}-cont-{call_index + 1}"}}
+            cont_state: GraphState = {
+                "run_id": run_id,
+                "prompt": run_record["prompt"],
+                "scenario_id": run_record["scenario_id"],
+                "planned_calls": planned_calls[call_index + 1 :],
+                "current_index": 0,
+                "tool_outputs": outputs,
+            }
+            result = self.graph.invoke(cont_state, config=next_config)
+            merged = {
+                **run_record,
+                "planned_calls": planned_calls,
+            }
+            return self._persist_outcome(merged, {**result, "planned_calls": planned_calls})
+
+        status, summary = self._summarize_and_record(run_id, outputs)
         updated = {
             **run_record,
             "status": status,
